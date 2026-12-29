@@ -1,28 +1,34 @@
 import { EventEmitter } from 'events';
+import { botEnv, exitOnFatalError } from './shared/index.js';
 import { telegramBotMain } from './utils/telegram/TelegramBot.js';
-import { connectToWebsocket } from './utils/websocket/GeneralTxWebsocket.js';
+import { connectToCurveStream } from './utils/stream/GeneralTxStream.js';
+import { startSandwichAnnouncer } from './utils/sandwich/SandwichBot.js';
 import { startFeeDistributor } from './utils/feeDistributor/FeeDistributorMain.js';
-import { startCrvUSDFlashloan } from './utils/crvUSD_Flashloan/Flashloan.js';
 import { startFeeSplitter } from './utils/feeSplitter/FeeSplitterMain.js';
 
 console.clear();
 
-const ENV = 'prod';
-// const ENV = 'test';
+// A failed startup or an unhandled error ends the process (see src/shared/FatalErrors.ts).
+exitOnFatalError('GeneralSwapMonitor');
 
-// export const url = 'http://localhost:443';
-export const url = 'wss://api.curvemonitor.com';
+// Telegram environment: the test groups unless BOT_ENV=prod is set (see src/shared/BotEnv.ts).
+const ENV = botEnv();
 
-export const FILTER_VALUE_DEXDEX = 450000;
-// export const FILTER_VALUE_DEXDEX = 0;
+// Swaps below this USD value are not posted (pools on the whitelist always are). FILTER_VALUE_DEXDEX=0 in the
+// environment posts everything, which is handy for testing.
+export const FILTER_VALUE_DEXDEX =
+  process.env.FILTER_VALUE_DEXDEX !== undefined && process.env.FILTER_VALUE_DEXDEX !== ''
+    ? Number(process.env.FILTER_VALUE_DEXDEX)
+    : 450000;
 
 const eventEmitter = new EventEmitter();
 
 async function main() {
   await telegramBotMain(ENV, eventEmitter);
-  await connectToWebsocket(eventEmitter);
+  // Curve transactions and sandwiches come from the bot's own block stream.
+  const curveStream = await connectToCurveStream(eventEmitter);
+  startSandwichAnnouncer(ENV, curveStream, eventEmitter);
   await startFeeDistributor(eventEmitter);
-  // await startCrvUSDFlashloan(eventEmitter); everyone just alsways takes 30m loands for tiny arbs
   await startFeeSplitter(eventEmitter);
 }
 

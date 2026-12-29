@@ -1,17 +1,44 @@
 import TelegramBot from 'node-telegram-bot-api';
+import { botEnv, telegramPolling } from '../../shared/index.js';
 import dotenv from 'dotenv';
+import { isDryRun, recordInsteadOfSending } from './DryRun.js';
 import { EventEmitter } from 'events';
 import { labels } from '../../Labels.js';
 import { EnrichedTransactionDetail } from '../../Interfaces.js';
 import { solverLabels } from '../whitelisting/Whitelist.js';
-import { readFileAsync } from '../websocket/GeneralTxWebsocket.js';
+import { LAST_SEEN_FILE, readFileAsync } from '../stream/GeneralTxStream.js';
 dotenv.config({ path: '../.env' });
 
 const address_3Pool = '0xbEbc44782C7dB0a1A60Cb6fe97d0b483032FF1C7';
 
+const STATUS_GROUP_ID = -1001929399603; // the "last seen" group
+
+// Where the weekly summary goes, and the chat its delivery check may forward into (see SummaryDelivery.ts).
+export type SummaryTarget = { token: string; chatId: string; probeChatId: string };
+let summaryTarget: SummaryTarget | null = null;
+export function setSummaryTarget(target: SummaryTarget | null) {
+  summaryTarget = target;
+}
+export function getSummaryTarget(): SummaryTarget | null {
+  return summaryTarget;
+}
+
+// The newest message this bot sent, per chat: Telegram's id for it, and when its send started.
+export type LastSent = { id: number; startedAt: number };
+const lastSent: Record<string, LastSent> = {};
+export function getLastSent(chatId: string): LastSent | null {
+  return lastSent[String(chatId)] ?? null;
+}
+function noteSent(chatId: string | number, sent: any, startedAt: number) {
+  const id = sent?.message_id;
+  if (typeof id !== 'number') return;
+  const known = lastSent[String(chatId)];
+  if (!known || id > known.id) lastSent[String(chatId)] = { id, startedAt };
+}
+
 async function getLastSeenValues() {
   try {
-    const data = JSON.parse(await readFileAsync('lastSeen.json', 'utf-8'));
+    const data = JSON.parse(await readFileAsync(LAST_SEEN_FILE(), 'utf-8'));
     return {
       txHash: data.txHash,
       txTimestamp: new Date(data.txTimestamp),
@@ -187,7 +214,15 @@ export function send(bot: any, message: string, groupID: number) {
     return;
   }
 
-  bot.sendMessage(groupID, message, { parse_mode: 'HTML', disable_web_page_preview: 'true' });
+  if (isDryRun()) {
+    recordInsteadOfSending('message', message);
+  } else {
+    const startedAt = Date.now();
+    bot
+      .sendMessage(groupID, message, { parse_mode: 'HTML', disable_web_page_preview: 'true' })
+      .then((sent: any) => noteSent(groupID, sent, startedAt))
+      .catch((err: any) => console.error('telegram send failed:', err?.message ?? err));
+  }
 
   if (!message.startsWith('last seen')) {
     // Track the message as sent
@@ -395,12 +430,15 @@ Links:${hyperlink(txHashUrl, 'txHash')} 🦙🦙🦙
   `;
 }
 
-export function buildFeeDistributorSummaryMessage(totalCrvUSD: number): string {
+export function buildFeeDistributorSummaryMessage(totalCrvUSD: number, weeks: number = 1): string {
   const feeCollectorAddress = '0xa2Bcd1a4Efbd04B63cd03f5aFf2561106ebCCE00';
   const explorerLink = `https://etherscan.io/address/${feeCollectorAddress}`;
 
+  // one summary a week; after an outage of more than a week the one summary covers all of it and says so
+  const head = weeks > 1 ? `Summary of the last ${weeks} weeks:` : 'Weekly Summary:';
+
   return `
-Weekly Summary:${hyperlink(explorerLink, 'Fee Collector')} received a total of ${formatForPrint(
+${head}${hyperlink(explorerLink, 'Fee Collector')} received a total of ${formatForPrint(
     totalCrvUSD
   )} crvUSD from Fees. 🦙🦙🦙
 `;
@@ -466,11 +504,17 @@ async function botMonitoringIntervalPrint(bot: any) {
   // If the interval is already set, return immediately.
   if (intervalId) return;
 
-  const groupID = -1001929399603;
+  // The 'last seen' heartbeat goes to the status group in prod, and to the test group otherwise.
+  const groupID = botEnv() === 'prod' ? STATUS_GROUP_ID : Number(process.env.TELEGRAM_TEST_GROUP_ID);
 
   const sendBotMessage = async () => {
-    const message = await getLastSeenMessageContent();
-    bot.sendMessage(groupID, message, { parse_mode: 'HTML', disable_web_page_preview: 'true' });
+    try {
+      const message = await getLastSeenMessageContent();
+      if (isDryRun()) return recordInsteadOfSending('last seen', message);
+      await bot.sendMessage(groupID, message, { parse_mode: 'HTML', disable_web_page_preview: 'true' });
+    } catch (err: any) {
+      console.error('telegram status send failed:', err?.message ?? err); // a Telegram outage must not stop the bot
+    }
   };
 
   const currentMinute = new Date().getMinutes();
@@ -507,7 +551,20 @@ export async function telegramBotMain(env: string, eventEmitter: EventEmitter) {
     groupID = process.env.TELEGRAM_TEST_GROUP_ID!;
   }
 
-  const bot = new TelegramBot(telegramGroupToken!, { polling: true });
+  const bot = new TelegramBot(telegramGroupToken!, { polling: telegramPolling() });
+
+  // The delivery check forwards into another chat than the summary's own; the test group has no other, so there into itself.
+  // In a trial run without posting (see DryRun.ts) the weekly summary stays off altogether: it would otherwise
+  // record a week as printed that nobody saw.
+  if (isDryRun()) {
+    console.log('TELEGRAM_DRY_RUN_FILE is set: nothing is sent to Telegram, and the weekly fee summary is off.');
+  } else {
+    setSummaryTarget({
+      token: telegramGroupToken!,
+      chatId: String(groupID),
+      probeChatId: env == 'test' ? String(groupID) : String(STATUS_GROUP_ID),
+    });
+  }
 
   botMonitoringIntervalPrint(bot);
 

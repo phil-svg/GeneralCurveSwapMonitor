@@ -1,7 +1,9 @@
 import { CoinDetail, EnrichedTransactionDetail } from "../../Interfaces.js";
 import { getCurrentTokenPriceFromDefiLlama } from "./DefiLlama.js";
 
-export async function priceTransaction(enrichedTransaction: EnrichedTransactionDetail) {
+export async function priceTransaction(
+  enrichedTransaction: Pick<EnrichedTransactionDetail, 'transaction_type' | 'coins_leaving_wallet' | 'coins_entering_wallet'>
+) {
   let coins: CoinDetail[];
 
   switch (enrichedTransaction.transaction_type) {
