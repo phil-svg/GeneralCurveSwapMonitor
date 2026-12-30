@@ -1,4 +1,5 @@
 import { SandwichDetail } from '../curve/Sandwich.js';
+import { sendTelegramMessage } from '../../shared/index.js';
 
 /**
  * The sandwich message: its text, the $150 minimum loss and the 5-minute duplicate guard.
@@ -109,7 +110,7 @@ export function send(bot: any, message: string, groupID: number): Promise<unknow
   }
 
   // The promise is handed back so that the caller can react to a message Telegram did not accept.
-  const sent = bot.sendMessage(groupID, message, { parse_mode: 'HTML', disable_web_page_preview: 'true' });
+  const sent = sendTelegramMessage(bot, groupID, message, { parse_mode: 'HTML', disable_web_page_preview: 'true' });
 
   // Track the message as sent
   sentMessages[key] = true;

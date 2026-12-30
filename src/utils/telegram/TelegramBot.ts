@@ -1,5 +1,5 @@
 import TelegramBot from 'node-telegram-bot-api';
-import { botEnv, telegramPolling } from '../../shared/index.js';
+import { botEnv, sendTelegramMessage, telegramPolling } from '../../shared/index.js';
 import dotenv from 'dotenv';
 import { isDryRun, recordInsteadOfSending } from './DryRun.js';
 import { EventEmitter } from 'events';
@@ -218,8 +218,7 @@ export function send(bot: any, message: string, groupID: number) {
     recordInsteadOfSending('message', message);
   } else {
     const startedAt = Date.now();
-    bot
-      .sendMessage(groupID, message, { parse_mode: 'HTML', disable_web_page_preview: 'true' })
+    sendTelegramMessage(bot, groupID, message, { parse_mode: 'HTML', disable_web_page_preview: 'true' })
       .then((sent: any) => noteSent(groupID, sent, startedAt))
       .catch((err: any) => console.error('telegram send failed:', err?.message ?? err));
   }
@@ -511,7 +510,7 @@ async function botMonitoringIntervalPrint(bot: any) {
     try {
       const message = await getLastSeenMessageContent();
       if (isDryRun()) return recordInsteadOfSending('last seen', message);
-      await bot.sendMessage(groupID, message, { parse_mode: 'HTML', disable_web_page_preview: 'true' });
+      await sendTelegramMessage(bot, groupID, message, { parse_mode: 'HTML', disable_web_page_preview: 'true' });
     } catch (err: any) {
       console.error('telegram status send failed:', err?.message ?? err); // a Telegram outage must not stop the bot
     }
@@ -571,7 +570,7 @@ export async function telegramBotMain(env: string, eventEmitter: EventEmitter) {
   bot.on('message', async (msg: any) => {
     if (msg && msg.text && msg.text.toLowerCase() === 'bot u with us') {
       await new Promise((resolve) => setTimeout(resolve, 500));
-      bot.sendMessage(msg.chat.id, 'yes ser');
+      sendTelegramMessage(bot, msg.chat.id, 'yes ser').catch((err) => console.error('telegram send failed:', err?.message ?? err));
     }
     if (msg && msg.text && msg.text.toLowerCase() === 'print last seen') {
       await new Promise((resolve) => setTimeout(resolve, 500));

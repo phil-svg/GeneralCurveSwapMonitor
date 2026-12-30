@@ -71,6 +71,11 @@ export function startSandwichAnnouncer(env: string, stream: EventEmitter, genera
       const sent = send(bot, message, parseInt(groupID));
       if (sent) {
         sent.catch((err) => {
+          if (err?.outcome === 'unknown') {
+            // It went out and may have been posted; posting it again through the other bot could show it twice.
+            console.error('[sandwich] no answer for the sandwich message, not posting it a second time:', err?.message ?? err);
+            return;
+          }
           console.error('[sandwich] the sandwich bot could not post, using the general swap group:', err?.message ?? err);
           viaGeneralGroup(message);
         });
